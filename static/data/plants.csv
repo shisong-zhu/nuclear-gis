@@ -1,0 +1,6 @@
+id,name,province,latitude,longitude,status,capacity_mw,units
+1,秦山核电站,浙江,30.448,120.938,operational,6566,9
+2,大亚湾核电站,广东,22.597,114.545,operational,3934,6
+3,田湾核电站,江苏,34.686,119.275,under_construction,6608,6
+4,福清核电站,福建,25.445,119.465,operational,6678,6
+5,石岛湾核电站,山东,36.970,122.530,approved,2000,1

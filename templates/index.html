@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>中国核电地理信息系统</title>
+
+  <!-- Leaflet（CDN 引入，无需 API Key） -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+  <style>
+    /* ========== 全局布局：顶部统计栏 + 左侧筛选面板 + 全屏地图 ========== */
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { height: 100%; font-family: "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif; }
+    body { display: flex; flex-direction: column; background: #0f1b2d; color: #e8eef7; }
+
+    /* 顶部标题栏 */
+    header {
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+      gap: 12px; padding: 12px 20px; background: #16283f; border-bottom: 1px solid #2a3f5c;
+    }
+    header h1 { font-size: 20px; font-weight: 600; letter-spacing: 1px; }
+    header h1 span { color: #ffb648; }
+
+    /* 统计面板：总装机 / 总机组 / 涉及省份 */
+    .stats { display: flex; gap: 10px; flex-wrap: wrap; }
+    .stat-card {
+      background: #1d3350; border: 1px solid #2a4570; border-radius: 8px;
+      padding: 6px 16px; text-align: center; min-width: 110px;
+    }
+    .stat-card .num { font-size: 18px; font-weight: 700; color: #ffb648; }
+    .stat-card .label { font-size: 12px; color: #9db4d0; }
+
+    /* 主体：左侧筛选 + 地图 */
+    main { flex: 1; display: flex; min-height: 0; }
+    aside {
+      width: 260px; flex-shrink: 0; background: #122240;
+      border-right: 1px solid #2a3f5c; padding: 16px; overflow-y: auto;
+    }
+    aside h2 { font-size: 14px; color: #ffb648; margin-bottom: 10px; }
+    aside .group { margin-bottom: 18px; }
+    aside label { display: block; font-size: 13px; margin-bottom: 6px; color: #b9cbe2; }
+    aside select, aside .checkbox { width: 100%; }
+
+    select {
+      width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #2a4570;
+      background: #1d3350; color: #e8eef7; font-size: 13px;
+    }
+    .checkbox { display: flex; align-items: center; gap: 8px; padding: 6px 0; cursor: pointer; font-size: 13px; }
+    .checkbox input { accent-color: #ffb648; }
+    .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+
+    #map { flex: 1; min-width: 0; }
+
+    /* Leaflet 弹窗微调 */
+    .leaflet-popup-content-wrapper { background: #16283f; color: #e8eef7; border: 1px solid #2a4570; }
+    .leaflet-popup-content { margin: 12px 16px; line-height: 1.6; }
+    .leaflet-popup-content h3 { color: #ffb648; margin-bottom: 6px; font-size: 15px; }
+    .leaflet-popup-tip { border-bottom-color: #16283f; }
+  </style>
+</head>
+
+<body>
+  <header>
+    <h1>中国核电<span>地理信息系统</span></h1>
+    <!-- 统计面板：随筛选实时更新 -->
+    <div class="stats">
+      <div class="stat-card"><div class="num" id="statCapacity">0</div><div class="label">总装机容量 (GW)</div></div>
+      <div class="stat-card"><div class="num" id="statUnits">0</div><div class="label">总机组数</div></div>
+      <div class="stat-card"><div class="num" id="statProvinces">0</div><div class="label">涉及省份数</div></div>
+    </div>
+  </header>
+
+  <main>
+    <!-- 左侧筛选面板 -->
+    <aside>
+      <div class="group">
+        <h2>数据筛选</h2>
+        <label for="province">省份</label>
+        <select id="province">
+          <option value="">全部省份</option>
+          <!-- 省份选项由 JS 根据数据自动生成 -->
+        </select>
+      </div>
+
+      <div class="group">
+        <label>电站状态（可多选）</label>
+        <label class="checkbox"><input type="checkbox" value="operational" checked /><span class="dot" style="background:#22a06b"></span>在运</label>
+        <label class="checkbox"><input type="checkbox" value="under_construction" checked /><span class="dot" style="background:#e8a33d"></span>在建</label>
+        <label class="checkbox"><input type="checkbox" value="approved" checked /><span class="dot" style="background:#7b8ca0"></span>核准待建</label>
+      </div>
+
+      <div class="group">
+        <label>操作</label>
+        <button id="exportBtn" style="width:100%;padding:10px;border:none;border-radius:6px;background:#ffb648;color:#16283f;font-weight:700;cursor:pointer;">
+          导出当前筛选 CSV
+        </button>
+      </div>
+    </aside>
+
+    <!-- 全屏地图容器 -->
+    <div id="map"></div>
+  </main>
+
+  <script>
+    /* ========== 状态 → 颜色 / 中文标签 映射 ========== */
+    const STATUS_META = {
+      operational:        { label: '在运',     color: '#22a06b' },
+      under_construction: { label: '在建',     color: '#e8a33d' },
+      approved:           { label: '核准待建', color: '#7b8ca0' },
+    };
+
+    let allPlants = [];      // 后端取到的全量数据
+    let map;                 // Leaflet 地图实例
+    const markerLayer = L.layerGroup();   // 全部点位容器，便于整体刷新
+
+    /* ========== 初始化地图 ========== */
+    function initMap() {
+      map = L.map('map', { center: [35, 105], zoom: 4, minZoom: 3, maxZoom: 12 });
+      // OpenStreetMap 底图（无需 API Key）
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      }).addTo(map);
+      markerLayer.addTo(map);
+    }
+
+    /* ========== 从后端加载数据 ========== */
+    async function loadData() {
+      const res = await fetch('/api/plants');
+      allPlants = await res.json();
+      fillProvinceOptions();
+      render();
+    }
+
+    /* ========== 省份下拉框：从数据去重生成 ========== */
+    function fillProvinceOptions() {
+      const provinces = [...new Set(allPlants.map(p => p.province))].sort((a, b) => a.localeCompare(b, 'zh'));
+      const sel = document.getElementById('province');
+      provinces.forEach(prov => {
+        const opt = document.createElement('option');
+        opt.value = prov;
+        opt.textContent = prov;
+        sel.appendChild(opt);
+      });
+    }
+
+    /* ========== 读取当前筛选条件 ========== */
+    function currentFilters() {
+      const province = document.getElementById('province').value;
+      const statuses = [...document.querySelectorAll('input[type=checkbox]:checked')].map(c => c.value);
+      return { province, statuses };
+    }
+
+    /* ========== 应用筛选，返回符合条件的数据 ========== */
+    function filteredPlants() {
+      const { province, statuses } = currentFilters();
+      return allPlants.filter(p =>
+        (!province || p.province === province) && statuses.includes(p.status)
+      );
+    }
+
+    /* ========== 渲染：清空旧点位 → 按筛选结果画新点位 ========== */
+    function render() {
+      markerLayer.clearLayers();
+      const plants = filteredPlants();
+
+      plants.forEach(p => {
+        const meta = STATUS_META[p.status] || { label: p.status, color: '#888' };
+        // 用圆形 divIcon 作为自定义图标，颜色区分状态
+        const icon = L.divIcon({
+          className: '',
+          html: `<div style="width:16px;height:16px;border-radius:50%;background:${meta.color};border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.5)"></div>`,
+          iconSize: [16, 16],
+          iconAnchor: [8, 8],
+        });
+
+        const marker = L.marker([p.latitude, p.longitude], { icon });
+        marker.bindPopup(`
+          <h3>${p.name}</h3>
+          <div><b>省份：</b>${p.province}</div>
+          <div><b>状态：</b><span style="color:${meta.color}">${meta.label}</span></div>
+          <div><b>装机容量：</b>${p.capacity_mw.toLocaleString()} MW</div>
+          <div><b>机组数量：</b>${p.units} 台</div>
+          <div><b>坐标：</b>${p.latitude.toFixed(4)}, ${p.longitude.toFixed(4)}</div>
+        `);
+        markerLayer.addLayer(marker);
+      });
+
+      updateStats(plants);
+    }
+
+    /* ========== 更新统计面板（当前筛选结果） ========== */
+    function updateStats(plants) {
+      const capacityMW = plants.reduce((sum, p) => sum + p.capacity_mw, 0);
+      const units = plants.reduce((sum, p) => sum + p.units, 0);
+      const provinces = new Set(plants.map(p => p.province)).size;
+
+      document.getElementById('statCapacity').textContent = (capacityMW / 1000).toFixed(2);
+      document.getElementById('statUnits').textContent = units;
+      document.getElementById('statProvinces').textContent = provinces;
+    }
+
+    /* ========== 导出当前筛选结果为 CSV（前端 Blob 下载，零后端负担） ========== */
+    function exportCsv() {
+      const plants = filteredPlants();
+      if (plants.length === 0) { alert('当前没有可导出的数据'); return; }
+
+      const headers = ['id', 'name', 'province', 'latitude', 'longitude', 'status', 'capacity_mw', 'units'];
+      // status 转成中文，更直观
+      const esc = v => `"${String(v).replace(/"/g, '""')}"`;
+      const rows = plants.map(p => headers.map((h, i) => {
+        const val = h === 'status' ? (STATUS_META[p[h]]?.label || p[h]) : p[h];
+        return esc(val);
+      }).join(','));
+      const csv = [headers.map(esc).join(','), ...rows].join('\n');
+
+      const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'nuclear_plants.csv';
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    /* ========== 事件绑定 ========== */
+    document.getElementById('province').addEventListener('change', render);
+    document.querySelectorAll('input[type=checkbox]').forEach(cb => cb.addEventListener('change', render));
+    document.getElementById('exportBtn').addEventListener('click', exportCsv);
+
+    /* ========== 启动 ========== */
+    initMap();
+    loadData();
+  </script>
+</body>
+</html>

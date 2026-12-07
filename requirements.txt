@@ -1,0 +1,5 @@
+# 中国核电 GIS —— 依赖清单（极简：仅 Flask + gunicorn）
+# Python 3.8+ 兼容，推荐 3.11（Render 免费版默认支持）
+Flask==3.0.3
+# gunicorn 仅用于 Render/生产环境（本地开发用 `python app.py` 即可）
+gunicorn==23.0.0

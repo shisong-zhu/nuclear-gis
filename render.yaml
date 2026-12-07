@@ -1,0 +1,10 @@
+# Render 部署蓝本（可选）：推仓库到 GitHub 后，Render 可自动识别本文件并预填配置
+# 参考：https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: china-nuclear-gis
+    runtime: python
+    plan: free
+    buildCommand: "pip install -r requirements.txt"
+    startCommand: "gunicorn app:app -b 0.0.0.0:$PORT"
+    healthCheckPath: /
